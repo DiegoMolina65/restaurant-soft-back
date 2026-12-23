@@ -1,0 +1,136 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model addition {
+  add_id                Int                     @id @default(autoincrement())
+  pro_id                Int
+  add_name              String                  @db.VarChar(120)
+  add_price             Decimal                 @db.Decimal(10, 2)
+  add_mdel              Int?                    @default(0) @db.SmallInt
+  product               product                 @relation(fields: [pro_id], references: [pro_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_addition_product")
+  order_detail_addition order_detail_addition[]
+}
+
+model branch {
+  bra_id       Int            @id @default(autoincrement())
+  res_id       Int
+  bra_name     String         @db.VarChar(120)
+  bra_address  String         @db.VarChar(255)
+  bra_phone    String         @db.VarChar(30)
+  bra_mdel     Int?           @default(0) @db.SmallInt
+  restaurant   restaurant     @relation(fields: [res_id], references: [res_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_branch_restaurant")
+  dining_table dining_table[]
+}
+
+model category {
+  cat_id            Int        @id @default(autoincrement())
+  res_id            Int
+  cat_name          String     @db.VarChar(100)
+  cat_description   String?    @db.VarChar(255)
+  cat_display_order Int?
+  cat_mdel          Int?       @default(0) @db.SmallInt
+  restaurant        restaurant @relation(fields: [res_id], references: [res_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_category_restaurant")
+  product           product[]
+
+  @@unique([res_id, cat_name], map: "uq_category_restaurant_name")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model customer_order {
+  cus_id         Int            @id @default(autoincrement())
+  tac_id         Int
+  cus_status     Int            @default(1) @db.SmallInt
+  cus_subtotal   Decimal        @default(0.00) @db.Decimal(10, 2)
+  cus_created_at DateTime?      @db.Timestamp(6)
+  cus_finish_at  DateTime?      @db.Timestamp(6)
+  cus_mdel       Int?           @default(0) @db.SmallInt
+  table_account  table_account  @relation(fields: [tac_id], references: [tac_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_customer_order_table_account")
+  order_detail   order_detail[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model dining_table {
+  dta_id        Int             @id @default(autoincrement())
+  bra_id        Int
+  dta_number    String          @db.VarChar(20)
+  dta_qr_code   String          @unique @db.VarChar(120)
+  dta_capacity  Int?
+  dta_status    Int             @default(1) @db.SmallInt
+  dta_mdel      Int?            @default(0) @db.SmallInt
+  branch        branch          @relation(fields: [bra_id], references: [bra_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_dining_table_branch")
+  table_account table_account[]
+
+  @@unique([bra_id, dta_number], map: "uq_dining_table_branch_number")
+}
+
+model order_detail {
+  ord_id                Int                     @id @default(autoincrement())
+  cus_id                Int
+  pro_id                Int
+  ord_quantity          Int
+  ord_unit_price        Decimal                 @db.Decimal(10, 2)
+  ord_kitchen_notes     String?                 @db.VarChar(180)
+  ord_subtotal          Decimal                 @db.Decimal(10, 2)
+  ord_mdel              Int?                    @default(0) @db.SmallInt
+  customer_order        customer_order          @relation(fields: [cus_id], references: [cus_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_order_detail_customer_order")
+  product               product                 @relation(fields: [pro_id], references: [pro_id], onUpdate: NoAction, map: "fk_order_detail_product")
+  order_detail_addition order_detail_addition[]
+}
+
+model order_detail_addition {
+  oda_id            Int          @id @default(autoincrement())
+  ord_id            Int
+  add_id            Int
+  oda_applied_price Decimal      @db.Decimal(10, 2)
+  oda_mdel          Int?         @default(0) @db.SmallInt
+  addition          addition     @relation(fields: [add_id], references: [add_id], onUpdate: NoAction, map: "fk_order_detail_addition_addition")
+  order_detail      order_detail @relation(fields: [ord_id], references: [ord_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_order_detail_addition_detail")
+
+  @@unique([ord_id, add_id], map: "uq_order_detail_addition")
+}
+
+model product {
+  pro_id                Int            @id @default(autoincrement())
+  cat_id                Int
+  pro_name              String         @db.VarChar(150)
+  pro_short_description String         @db.VarChar(255)
+  pro_long_description  String?        @db.VarChar(500)
+  pro_image             String         @db.VarChar(500)
+  pro_price             Decimal        @db.Decimal(10, 2)
+  pro_preparation_time  String?        @db.VarChar(40)
+  pro_servings          String?        @db.VarChar(60)
+  pro_mdel              Int?           @default(0) @db.SmallInt
+  addition              addition[]
+  order_detail          order_detail[]
+  category              category       @relation(fields: [cat_id], references: [cat_id], onUpdate: NoAction, map: "fk_product_category")
+}
+
+model restaurant {
+  res_id    Int        @id @default(autoincrement())
+  res_name  String     @db.VarChar(120)
+  res_image String?    @db.VarChar(500)
+  res_mdel  Int?       @default(0) @db.SmallInt
+  branch    branch[]
+  category  category[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model table_account {
+  tac_id         Int              @id @default(autoincrement())
+  dta_id         Int
+  tac_status     Int              @default(1) @db.SmallInt
+  tac_subtotal   Decimal          @default(0.00) @db.Decimal(10, 2)
+  tac_total      Decimal          @default(0.00) @db.Decimal(10, 2)
+  tac_opened_at  DateTime?        @db.Timestamp(6)
+  tac_closed_at  DateTime?        @db.Timestamp(6)
+  tac_mdel       Int?             @default(0) @db.SmallInt
+  customer_order customer_order[]
+  dining_table   dining_table     @relation(fields: [dta_id], references: [dta_id], onUpdate: NoAction, map: "fk_table_account_dining_table")
+}
