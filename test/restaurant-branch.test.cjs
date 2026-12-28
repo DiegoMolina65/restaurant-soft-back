@@ -8,6 +8,7 @@ const { PrismaService } = require('../dist/database/prisma.service');
 const { RestaurantModule } = require('../dist/modules/restaurant/restaurant.module');
 const { BranchModule } = require('../dist/modules/branch/branch.module');
 const { createValidationPipe } = require('../dist/common/http/validation');
+const { inMemoryRequest } = require('./in-memory-request.cjs');
 
 function createStore() {
   const store = {
@@ -93,17 +94,9 @@ test('Restaurant y Branch mediante HTTP con Prisma simulado', async t => {
   Module({ imports: [MockDatabaseModule, RestaurantModule, BranchModule] })(TestModule);
   const app = await NestFactory.create(TestModule, { logger: false, abortOnError: false });
   app.useGlobalPipes(createValidationPipe());
-  await app.listen(0, '127.0.0.1');
+  await app.init();
   t.after(() => app.close());
-  const base = await app.getUrl();
-  async function request(method, path, body) {
-    const response = await fetch(base + path, {
-      method,
-      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : undefined };
-  }
+  const request = (method, path, body) => inMemoryRequest(app, method, path, body);
   const { store } = fixture;
 
   await t.test('crear restaurante activo y validar campos internos', async () => {

@@ -4,7 +4,7 @@
   "description": "Base API de ARAMOL_ORDER_FLOW",
   "scripts": {
     "build": "nest build",
-    "test": "npm run build && node --test test/restaurant-branch.test.cjs",
+    "test": "npm run build && node --test test/*.test.cjs",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js"
