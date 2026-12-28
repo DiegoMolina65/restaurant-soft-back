@@ -4,6 +4,7 @@
   "description": "Base API de ARAMOL_ORDER_FLOW",
   "scripts": {
     "build": "nest build",
+    "test": "npm run build && node --test test/restaurant-branch.test.cjs",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js"
@@ -20,6 +21,8 @@
     "@nestjs/platform-express": "^12.7.6",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
     "dotenv": "^18.0.10",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
