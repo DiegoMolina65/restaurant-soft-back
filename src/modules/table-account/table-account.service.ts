@@ -3,7 +3,8 @@ import type { ConfigType } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { withPrismaErrors } from '../../common/database/prisma-errors';
-import { AccountStatus, TableStatus, accountStatusNames, activeBranch, activeTable, accountBlocksTable, isQrToken } from '../../common/database/table-account-rules';
+import { AccountStatus, TableStatus, accountStatusNames, activeTable, accountBlocksTable, isCurrentAccountCoherent } from '../../common/database/table-account-rules';
+import { accountContextSelect, findBlockingAccounts, requireActiveBranch, resolveTableByToken } from '../../common/database/table-context';
 import { paginated, PaginationDto } from '../../common/http/pagination.dto';
 import tableAccountConfig from '../../config/table-account.config';
 import { TableAccountClock } from './table-account-clock';
@@ -13,9 +14,8 @@ const accountSelect = {
   tac_id: true, dta_id: true, tac_status: true, tac_subtotal: true,
   tac_total: true, tac_opened_at: true, tac_closed_at: true,
 } satisfies Prisma.table_accountSelect;
-const accountStateSelect = {
-  tac_id: true, tac_status: true, tac_mdel: true, tac_opened_at: true, tac_closed_at: true,
-} satisfies Prisma.table_accountSelect;
+const accountStateSelect = { tac_id: true, ...accountContextSelect } satisfies Prisma.table_accountSelect;
+const tableStateSelect = { dta_id: true, dta_status: true } satisfies Prisma.dining_tableSelect;
 type AccountState = Prisma.table_accountGetPayload<{ select: typeof accountStateSelect }>;
 const visibleAccount = { tac_mdel: 0, dining_table: activeTable } satisfies Prisma.table_accountWhereInput;
 const minute = 60_000;
@@ -47,42 +47,24 @@ export class TableAccountService {
     }));
   }
 
-  private async tableByToken(db: Prisma.TransactionClient, token: string) {
-    if (!isQrToken(token)) throw new NotFoundException('Código QR no disponible');
-    const table = await db.dining_table.findUnique({
-      where: { dta_qr_code: token, ...activeTable },
-      select: { dta_id: true, dta_status: true },
-    });
-    if (!table) throw new NotFoundException('Código QR no disponible');
-    return table;
-  }
-
-  private blockingAccounts(db: Prisma.TransactionClient, tableId: number) {
-    return db.table_account.findMany({
-      where: { dta_id: tableId, ...accountBlocksTable }, select: accountStateSelect, take: 2,
-    });
-  }
-
   private validCurrent(account: AccountState, now: Date): boolean {
-    return account.tac_mdel === 0 &&
-      (account.tac_status === AccountStatus.ACTIVE || account.tac_status === AccountStatus.ACCOUNTS_RECEIVABLE) &&
-      account.tac_closed_at === null && account.tac_opened_at !== null &&
-      Number.isFinite(account.tac_opened_at.getTime()) && account.tac_opened_at <= now;
+    return (account.tac_status === AccountStatus.ACTIVE || account.tac_status === AccountStatus.ACCOUNTS_RECEIVABLE) &&
+      isCurrentAccountCoherent(account, now);
   }
 
   private publicContext(status: number) {
     return {
       exists: true,
-      status: status === AccountStatus.ACTIVE ? accountStatusNames[1] : accountStatusNames[2],
+      status: status === AccountStatus.ACTIVE ? accountStatusNames[AccountStatus.ACTIVE] : accountStatusNames[AccountStatus.ACCOUNTS_RECEIVABLE],
       canReceiveOrders: status === AccountStatus.ACTIVE,
     };
   }
 
   open(token: string) {
     return this.write(async db => {
-      const table = await this.tableByToken(db, token);
+      const table = await resolveTableByToken(db, token, tableStateSelect);
       if (table.dta_status !== TableStatus.AVAILABLE ||
-          (await this.blockingAccounts(db, table.dta_id)).length !== 0) {
+          (await findBlockingAccounts(db, table.dta_id, accountStateSelect)).length !== 0) {
         throw new ConflictException('La mesa no está disponible para una nueva cuenta');
       }
       // Both account and table writes contend on the same physical table row.
@@ -105,8 +87,8 @@ export class TableAccountService {
 
   current(token: string) {
     return this.read(async db => {
-      const table = await this.tableByToken(db, token);
-      const accounts = await this.blockingAccounts(db, table.dta_id);
+      const table = await resolveTableByToken(db, token, tableStateSelect);
+      const accounts = await findBlockingAccounts(db, table.dta_id, accountStateSelect);
       if (accounts.length === 0) {
         if (table.dta_status === TableStatus.OCCUPIED) throw new ConflictException('Estado de mesa y cuenta inconsistente');
         throw new NotFoundException('Cuenta no disponible');
@@ -166,7 +148,7 @@ export class TableAccountService {
       });
       if (!account) throw new NotFoundException('Cuenta no disponible');
       const now = this.clock.now();
-      const blockers = await this.blockingAccounts(db, account.dta_id);
+      const blockers = await findBlockingAccounts(db, account.dta_id, accountStateSelect);
       if (account.dining_table.dta_status !== TableStatus.OCCUPIED || blockers.length !== 1 ||
           blockers[0].tac_id !== id || !this.validCurrent(account, now)) {
         throw new ConflictException('Estado de mesa y cuenta inconsistente o cuenta finalizada');
@@ -213,10 +195,7 @@ export class TableAccountService {
 
   alerts(branchId: number, query: PaginationDto) {
     return this.read(async db => {
-      const branch = await db.branch.findFirst({
-        where: { bra_id: branchId, ...activeBranch }, select: { bra_id: true },
-      });
-      if (!branch) throw new NotFoundException('Sucursal no disponible');
+      await requireActiveBranch(db, branchId);
       const now = this.clock.now();
       const { reviewMinutes, advanceMinutes } = this.config;
       const cutoff = new Date(now.getTime() - (reviewMinutes - advanceMinutes) * minute);

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { activeRestaurant, activeBranch } from '../../common/database/table-account-rules';
 import { withPrismaErrors } from '../../common/database/prisma-errors';
 import { paginated } from '../../common/http/pagination.dto';
 import { CreateBranchDto } from './dto/create-branch.dto';
@@ -11,15 +12,13 @@ const branchSelect = {
   bra_id: true, res_id: true, bra_name: true, bra_address: true, bra_phone: true,
 } satisfies Prisma.branchSelect;
 
-const activeBranch = { bra_mdel: 0, restaurant: { res_mdel: 0 } } satisfies Prisma.branchWhereInput;
-
 @Injectable()
 export class BranchService {
   constructor(protected readonly prisma: PrismaService) {}
 
   private async requireRestaurant(id: number) {
     const restaurant = await this.prisma.restaurant.findFirst({
-      where: { res_id: id, res_mdel: 0 }, select: { res_id: true },
+      where: { res_id: id, ...activeRestaurant }, select: { res_id: true },
     });
     if (!restaurant) throw new NotFoundException('Restaurante no disponible');
   }

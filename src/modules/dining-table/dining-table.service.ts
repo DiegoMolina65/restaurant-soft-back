@@ -7,7 +7,8 @@ import { paginated } from '../../common/http/pagination.dto';
 import { CreateDiningTableDto } from './dto/create-dining-table.dto';
 import { UpdateDiningTableDto } from './dto/update-dining-table.dto';
 import { ListDiningTablesDto } from './dto/list-dining-tables.dto';
-import { activeBranch, activeTable, accountBlocksTable, isQrToken } from '../../common/database/table-account-rules';
+import { requireActiveBranch, resolveTableByToken } from '../../common/database/table-context';
+import { activeTable, accountBlocksTable, TableStatus, tableStatusNames } from '../../common/database/table-account-rules';
 
 const tableSelect = {
   dta_id: true, bra_id: true, dta_number: true, dta_capacity: true,
@@ -22,9 +23,9 @@ const protectedHistory = {
   OR: [accountBlocksTable, { customer_order: { some: {} } }],
 } satisfies Prisma.table_accountWhereInput;
 
-const statusNames: Record<number, string> = {
-  1: 'AVAILABLE', 2: 'OCCUPIED', 3: 'TEMPORARILY_UNAVAILABLE', 4: 'OUT_OF_SERVICE',
-};
+const manualStatuses: readonly number[] = [
+  TableStatus.AVAILABLE, TableStatus.TEMPORARILY_UNAVAILABLE, TableStatus.OUT_OF_SERVICE,
+];
 const MAX_TOKEN_ATTEMPTS = 3;
 
 function isUniqueConflict(error: unknown): error is Prisma.PrismaClientKnownRequestError {
@@ -34,13 +35,6 @@ function isUniqueConflict(error: unknown): error is Prisma.PrismaClientKnownRequ
 @Injectable()
 export class DiningTableService {
   constructor(protected readonly prisma: PrismaService) {}
-
-  private async requireBranch(id: number, db: Prisma.TransactionClient = this.prisma) {
-    const branch = await db.branch.findFirst({
-      where: { bra_id: id, ...activeBranch }, select: { bra_id: true },
-    });
-    if (!branch) throw new NotFoundException('Sucursal no disponible');
-  }
 
   private async requireTable(id: number, db: Prisma.TransactionClient = this.prisma) {
     const table = await db.dining_table.findFirst({
@@ -67,7 +61,7 @@ export class DiningTableService {
         const token = randomBytes(32).toString('base64url');
         try {
           return await this.write(async db => {
-            await this.requireBranch(branchId, db);
+            await requireActiveBranch(db, branchId);
             return db.dining_table.create({
               data: { bra_id: branchId, dta_number: dto.dta_number, dta_capacity: dto.dta_capacity, dta_qr_code: token, dta_mdel: 0 },
               select: tableCreationSelect,
@@ -112,7 +106,7 @@ export class DiningTableService {
       if (query.branchId !== undefined && query.branchId !== branchId) {
         throw new BadRequestException('La sucursal del filtro debe coincidir con la ruta');
       }
-      await this.requireBranch(branchId);
+      await requireActiveBranch(this.prisma, branchId);
       return this.list(query, branchId);
     });
   }
@@ -125,14 +119,14 @@ export class DiningTableService {
     return withPrismaErrors(() => this.write(async db => {
       const table = await this.requireTable(id, db);
       const changesStatus = dto.dta_status !== undefined && dto.dta_status !== table.dta_status;
-      if (dto.dta_status !== undefined && ![1, 3, 4].includes(dto.dta_status)) {
+      if (dto.dta_status !== undefined && !manualStatuses.includes(dto.dta_status)) {
         throw new BadRequestException('Estado no permitido para actualización manual');
       }
       if (changesStatus) {
         const account = await db.table_account.findFirst({
           where: { dta_id: id, ...accountBlocksTable }, select: { tac_id: true },
         });
-        if (table.dta_status === 2 || account) {
+        if (table.dta_status === TableStatus.OCCUPIED || account) {
           throw new ConflictException('La mesa está ocupada o tiene una cuenta sin cerrar');
         }
       }
@@ -153,7 +147,7 @@ export class DiningTableService {
       const account = await db.table_account.findFirst({
         where: { dta_id: id, ...protectedHistory }, select: { tac_id: true },
       });
-      if (table.dta_status === 2 || account) {
+      if (table.dta_status === TableStatus.OCCUPIED || account) {
         throw new ConflictException('La mesa está ocupada, tiene una cuenta sin cerrar o pedidos asociados');
       }
       await db.dining_table.update({
@@ -165,24 +159,17 @@ export class DiningTableService {
 
   resolveQr(token: string) {
     return withPrismaErrors(async () => {
-      // Invalid and missing tokens share a 404.
-      if (!isQrToken(token)) {
-        throw new NotFoundException('Código QR no disponible');
-      }
-      const table = await this.prisma.dining_table.findUnique({
-        where: { dta_qr_code: token, ...activeTable },
-        select: {
-          dta_number: true, dta_status: true,
-          branch: { select: { bra_name: true, restaurant: { select: { res_name: true, res_image: true } } } },
-          table_account: { where: accountBlocksTable, take: 1, select: { tac_id: true } },
-        },
+      const table = await resolveTableByToken(this.prisma, token, {
+        dta_number: true, dta_status: true,
+        branch: { select: { bra_name: true, restaurant: { select: { res_name: true, res_image: true } } } },
+        table_account: { where: accountBlocksTable, take: 1, select: { tac_id: true } },
       });
-      if (!table || !statusNames[table.dta_status]) throw new NotFoundException('Código QR no disponible');
+      if (!tableStatusNames[table.dta_status]) throw new NotFoundException('Código QR no disponible');
       return {
-        table: { dta_number: table.dta_number, dta_status: table.dta_status, status: statusNames[table.dta_status] },
+        table: { dta_number: table.dta_number, dta_status: table.dta_status, status: tableStatusNames[table.dta_status] },
         branch: { bra_name: table.branch.bra_name },
         restaurant: table.branch.restaurant,
-        canStartNewAccount: table.dta_status === 1 && table.table_account.length === 0,
+        canStartNewAccount: table.dta_status === TableStatus.AVAILABLE && table.table_account.length === 0,
       };
     });
   }

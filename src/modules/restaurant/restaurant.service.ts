@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { activeRestaurant } from '../../common/database/table-account-rules';
 import { withPrismaErrors } from '../../common/database/prisma-errors';
 import { paginated } from '../../common/http/pagination.dto';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
@@ -23,7 +24,7 @@ export class RestaurantService {
   list(query: ListRestaurantsDto) {
     return withPrismaErrors(async () => {
       const where: Prisma.restaurantWhereInput = {
-        res_mdel: 0,
+        ...activeRestaurant,
         ...(query.name ? { res_name: { contains: query.name, mode: 'insensitive' } } : {}),
       };
       const orderBy: Prisma.restaurantOrderByWithRelationInput[] = [
@@ -41,7 +42,7 @@ export class RestaurantService {
   findOne(id: number) {
     return withPrismaErrors(async () => {
       const restaurant = await this.prisma.restaurant.findFirst({
-        where: { res_id: id, res_mdel: 0 }, select: restaurantSelect,
+        where: { res_id: id, ...activeRestaurant }, select: restaurantSelect,
       });
       if (!restaurant) throw new NotFoundException('Restaurante no disponible');
       return restaurant;
@@ -52,7 +53,7 @@ export class RestaurantService {
     return withPrismaErrors(async () => {
       await this.findOne(id);
       return this.prisma.restaurant.update({
-        where: { res_id: id, res_mdel: 0 },
+        where: { res_id: id, ...activeRestaurant },
         data: { res_name: dto.res_name, res_image: dto.res_image },
         select: restaurantSelect,
       });
@@ -63,7 +64,7 @@ export class RestaurantService {
     return withPrismaErrors(async () => {
       await this.findOne(id);
       await this.prisma.restaurant.update({
-        where: { res_id: id, res_mdel: 0 }, data: { res_mdel: 9 }, select: { res_id: true },
+        where: { res_id: id, ...activeRestaurant }, data: { res_mdel: 9 }, select: { res_id: true },
       });
     });
   }
